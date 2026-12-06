@@ -79,9 +79,10 @@ def create_sql_tool(engine: Any, target_state: Dict[str, Any]):
                     context_md = display_df.to_markdown(index=True)
 
                     # 2. Return a unified message with STRICT instructions
+                    truncation_note = "The result was capped at 5,000 rows.\\n\\n" if truncated else "\\n"
                     return (
-                        f"Query executed successfully. Result contains up to {row_count} rows.\n"
-                        f"{'The result was capped at 5,000 rows.\n' if truncated else ''}\n"
+                        f"Query executed successfully. Result contains up to {row_count} rows.\\n"
+                        f"{truncation_note}"
                         f"SUCCESS_CONFIRMATION: The returned data has been sent to the User's UI.\n"
                         f"--- SYSTEM INSTRUCTION ---\n"
                         f"1. The user can ALREADY see the table above. Do NOT output a text table.\n"
