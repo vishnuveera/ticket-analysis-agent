@@ -171,6 +171,18 @@ async def _run_analysis_wrapper(
 
         df = dfs[sheet_name_actual]
 
+        # Validate user-selected worksheet and columns before running the analysis.
+        from input_validation import validate_analysis_inputs
+        validate_analysis_inputs(
+            available_sheets=dfs.keys(),
+            sheet_name=sheet_name_actual,
+            available_columns=df.columns,
+            id_column=id_col,
+            summary_column=summary_col,
+            resolution_column=resolution_col,
+            duration_months=duration_months,
+        )
+
         # 2. Build Schema
         schema = SheetSchema(
             sheet_name=sheet_name_actual,
