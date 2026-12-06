@@ -51,3 +51,29 @@ def test_base64_upload_enforces_size_limit():
     payload = base64.b64encode(b"x" * (MAX_UPLOAD_BYTES + 1)).decode()
     with pytest.raises(ValueError):
         decode_base64_upload(payload)
+
+
+@pytest.mark.parametrize("query", [
+    "SELECT * FROM ticket_data",
+    "WITH recent AS (SELECT * FROM ticket_data) SELECT * FROM recent",
+    "-- comment\nSELECT count(*) FROM ticket_data;",
+])
+def test_read_only_sql_accepts_select_queries(query):
+    from security_utils import validate_read_only_sql
+
+    assert validate_read_only_sql(query).upper().startswith(("SELECT", "WITH"))
+
+
+@pytest.mark.parametrize("query", [
+    "UPDATE ticket_data SET status = 'closed'",
+    "DELETE FROM ticket_data",
+    "DROP TABLE ticket_data",
+    "SELECT 1; DELETE FROM ticket_data",
+    "SELECT 1; SELECT 2",
+    "",
+])
+def test_read_only_sql_rejects_writes_and_multiple_statements(query):
+    from security_utils import validate_read_only_sql
+
+    with pytest.raises(ValueError):
+        validate_read_only_sql(query)
