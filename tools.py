@@ -80,8 +80,9 @@ def create_sql_tool(engine: Any, target_state: Dict[str, Any]):
 
                     # 2. Return a unified message with STRICT instructions
                     return (
-                        f"Query executed successfully. Result contains {row_count} rows.\n\n"
-                        f"SUCCESS_CONFIRMATION: The full data has been sent to the User's UI.\n"
+                        f"Query executed successfully. Result contains up to {row_count} rows.\n"
+                        f"{'The result was capped at 5,000 rows.\n' if truncated else ''}\n"
+                        f"SUCCESS_CONFIRMATION: The returned data has been sent to the User's UI.\n"
                         f"--- SYSTEM INSTRUCTION ---\n"
                         f"1. The user can ALREADY see the table above. Do NOT output a text table.\n"
                         f"2. You may use the [DATA CONTEXT] below to answer specific questions (e.g., 'What is the status of ID 5?').\n"
@@ -103,7 +104,7 @@ def create_sql_tool(engine: Any, target_state: Dict[str, Any]):
     return StructuredTool.from_function(
         func=execute_sql_func,
         name="execute_sql_tool",
-        description="Executes a SQL query. The tool automatically detects if data is returned or if the database is modified."
+        description="Executes one read-only SELECT query against the current session's ticket analytics database. Results are capped at 5,000 rows."
     )
 
 # Tool Functions
