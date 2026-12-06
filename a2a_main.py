@@ -26,6 +26,11 @@ from models import ChatRequest, ApiResponse, ContentPayload, TitleUpdateRequest,
 from session import SessionManager, rehydrate_sqlite_from_state, hash_email
 from agent import build_graph, set_session_manager
 import background
+from security_utils import (
+    MAX_UPLOAD_BYTES,
+    build_upload_target,
+    is_valid_api_key,
+)
 
 # --- Globals ---
 session_manager = SessionManager(get_pg_connection_string(), DB_SCHEMA, DB_TABLE)
@@ -35,8 +40,10 @@ set_session_manager(session_manager)
 
 api_key_header = APIKeyHeader(name=API_KEY_NAME, auto_error=False)
 async def get_api_key(key: str = Depends(api_key_header)):
-    if key == get_auth_secret(): return key
-    raise HTTPException(403, "Invalid API Key")
+    # Fail closed: a missing server secret must never authenticate a missing header.
+    if not is_valid_api_key(key, get_auth_secret()):
+        raise HTTPException(403, "Invalid API Key")
+    return key
 
 async def get_user_email_hash(x_user_email: str = Header(None)):
     """Extracts and hashes the user email from the X-User-Email header."""
@@ -62,7 +69,17 @@ async def get_discovery():
     """Endpoint for A2A agent discovery."""
     return JSONResponse(ticket_agent_card.model_dump(mode="json", by_alias=True))
 
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+allowed_origins = [
+    origin.strip()
+    for origin in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_headers=[API_KEY_NAME, "X-User-Email", "Content-Type"],
+)
 
 # --- Daily Disk Cleanup ---
 
@@ -92,16 +109,41 @@ async def startup_event():
 
 # --- REST Endpoints (Original FastAPI — kept for backward compatibility) ---
 
+async def _save_rest_upload(file: UploadFile, session_id: str) -> tuple[str, str]:
+    """Stream an upload to a confined path while enforcing a hard size limit."""
+    try:
+        target, title = build_upload_target(UPLOAD_DIR, session_id, file.filename or "")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    total = 0
+    try:
+        with open(target, "wb") as output:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_UPLOAD_BYTES:
+                    raise HTTPException(413, "Upload exceeds the 25 MB limit.")
+                output.write(chunk)
+        if total == 0:
+            raise HTTPException(400, "The uploaded file is empty.")
+        return target, title
+    except Exception:
+        if os.path.exists(target):
+            os.remove(target)
+        raise
+    finally:
+        await file.close()
+
+
 @app.post("/upload", dependencies=[Depends(get_api_key)])
 async def upload_file(session_id: str, file: UploadFile = File(...), user_hash: str = Depends(get_user_email_hash)):
     try:
-        fpath = os.path.join(UPLOAD_DIR, f"{session_id}_{file.filename}")
-        with open(fpath, "wb+") as f:
-            shutil.copyfileobj(file.file, f)
+        fpath, clean_title = await _save_rest_upload(file, session_id)
 
-        clean_title = file.filename.rsplit('.',1)[0].replace('_',' ').replace('-',' ').title()
-
-        # Deduplicate session title (e.g., "Course" → "Course 1" if "Course" exists)
+        # Deduplicate session title (e.g., "Course" → "Course 1") for this user.
         existing_sessions = session_manager.list_sessions(user_hash)
         existing_titles = {s.get("title") for s in existing_sessions}
         final_title = clean_title
@@ -110,7 +152,6 @@ async def upload_file(session_id: str, file: UploadFile = File(...), user_hash: 
             final_title = f"{clean_title} {suffix_counter}"
             suffix_counter += 1
 
-        # Initialize Default State
         initial_state = AgentState(
             messages=[],
             file_path=fpath,
@@ -130,14 +171,13 @@ async def upload_file(session_id: str, file: UploadFile = File(...), user_hash: 
         )
 
         session_manager.save_session(session_id, initial_state, title=final_title, user_email_hash=user_hash)
-
-        # Enforce rolling session limit: delete oldest sessions if user exceeds the cap
         session_manager.enforce_session_limit(user_hash)
-
         return {"status": "success", "message": "File uploaded and processed."}
 
-    except Exception as e:
-        logger.error(f"Upload failed: {e}", exc_info=True)
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Upload failed.")
         raise HTTPException(500, "An internal server error occurred while processing your request. Please try again later.")
 
 @app.post("/chat", dependencies=[Depends(get_api_key)])
