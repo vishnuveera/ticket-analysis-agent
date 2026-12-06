@@ -60,3 +60,15 @@ def decode_base64_upload(encoded: str, max_bytes: int = MAX_UPLOAD_BYTES) -> byt
     if len(decoded) > max_bytes:
         raise ValueError("Upload exceeds the maximum allowed size.")
     return decoded
+
+
+def validate_read_only_sql(query: str) -> str:
+    """Allow one SELECT statement for analytics; reject writes and multiple statements."""
+    import sqlparse
+
+    if not isinstance(query, str) or not query.strip():
+        raise ValueError("A non-empty SQL query is required.")
+    statements = [statement for statement in sqlparse.parse(query) if str(statement).strip()]
+    if len(statements) != 1 or statements[0].get_type().upper() != "SELECT":
+        raise ValueError("Only one read-only SELECT statement is permitted.")
+    return query.strip().rstrip(";").strip()
