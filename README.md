@@ -88,7 +88,7 @@ Detection              Summarization
    Copy-Item .env.example .env
    ```
 
-4. Fill in `.env` with your own Azure, API-security, encryption, and database configuration. Alternatively, supply these variables through your deployment environment.
+4. Fill in `.env` with your own Azure, API-security, encryption, and database configuration. Alternatively, supply these variables through your deployment environment. Set `CORS_ALLOWED_ORIGINS` to an explicit comma-separated allowlist; it defaults to no browser origins.
 5. Make sure the PostgreSQL schema and table specified by `PG_SCHEMA` and `PG_TABLE` exist and match the session persistence code.
 6. Start the API:
 
@@ -113,10 +113,15 @@ Full analysis requires working model deployments, valid credentials, and a confi
 
 ## Security
 
+- The REST API fails closed if `API_KEY_SECRET` is missing. A2A requests must include the same shared secret in message metadata under `api_key`; FastAPI dependencies do not protect the separately mounted A2A app.
+- Uploads accept CSV/XLS/XLSX only, are limited to 25 MB, and are saved under generated filenames inside the upload directory.
+- The agent's SQLite analytics tool accepts one SELECT statement only and caps results at 5,000 rows.
+- CORS defaults to disabled; configure only trusted browser origins through `CORS_ALLOWED_ORIGINS`.
 - Never commit `.env`, API keys, database passwords, encryption keys, or certificates.
 - Configure secrets through your own environment or secret manager.
 - Use synthetic or anonymized ticket records for portfolio demonstrations.
 - Do not upload employer, customer, personal, or otherwise confidential data.
+- The current REST/A2A design uses a shared service API key and client-provided user email/hash metadata. The shared key authenticates a trusted client, but the email/hash is not independently verified by an identity provider. Do not treat this as production-grade multi-tenant identity; integrate a trusted OIDC/JWT identity layer before exposing it to untrusted users.
 - Before publishing the source code, confirm that you are authorized to share it and remove proprietary prompts, internal schemas, endpoints, and deployment details.
 
 ## Project Status
