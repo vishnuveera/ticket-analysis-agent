@@ -1,4 +1,5 @@
 import base64
+import os
 
 import pytest
 
@@ -27,7 +28,7 @@ def test_upload_target_rejects_path_traversal_session_ids(tmp_path, session_id):
 @pytest.mark.parametrize("filename", ["../../evil.csv", r"..\..\evil.csv", "tickets.csv"])
 def test_upload_target_confines_path_and_sanitizes_filename(tmp_path, filename):
     target, title = build_upload_target(str(tmp_path), "session_123", filename)
-    assert target.startswith(str(tmp_path.resolve()))
+    assert os.path.commonpath([str(tmp_path.resolve()), target]) == str(tmp_path.resolve())
     assert target.endswith(".csv")
     assert title
 
@@ -77,3 +78,9 @@ def test_read_only_sql_rejects_writes_and_multiple_statements(query):
 
     with pytest.raises(ValueError):
         validate_read_only_sql(query)
+
+
+def test_base64_upload_accepts_ascii_bytes():
+    content = b"small upload"
+    encoded = base64.b64encode(content)
+    assert decode_base64_upload(encoded) == content
