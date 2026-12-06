@@ -17,7 +17,7 @@ def is_valid_api_key(provided: str | None, expected: str | None) -> bool:
     """Fail closed when either the presented or configured key is missing."""
     if not provided or not expected:
         return False
-    return hmac.compare_digest(provided, expected)
+    return hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
 
 
 def build_upload_target(upload_dir: str, session_id: str, original_filename: str) -> tuple[str, str]:
@@ -48,6 +48,11 @@ def build_upload_target(upload_dir: str, session_id: str, original_filename: str
 
 def decode_base64_upload(encoded: str, max_bytes: int = MAX_UPLOAD_BYTES) -> bytes:
     """Decode a base64 payload with strict alphabet and size validation."""
+    if isinstance(encoded, bytes):
+        try:
+            encoded = encoded.decode("ascii")
+        except UnicodeDecodeError as exc:
+            raise ValueError("File content must be valid base64.") from exc
     if not isinstance(encoded, str) or not encoded:
         raise ValueError("File content is required.")
     # Reject oversized encoded data before allocating the decoded buffer.
