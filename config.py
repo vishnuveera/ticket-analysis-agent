@@ -55,6 +55,18 @@ load_dotenv()
 
 # --- SECRET RETRIEVAL (Key Vault + Fallback) ---
 KEY_VAULT_URL = os.environ.get("AZURE_KEY_VAULT_URL")
+key_vault_client = None
+
+
+def get_secret(secret_name: str):
+    """Read one secret from the configured Key Vault; return None when absent."""
+    if key_vault_client is None:
+        return None
+    try:
+        return key_vault_client.get_secret(secret_name).value
+    except ResourceNotFoundError:
+        config_logger.warning("Configured Key Vault secret '%s' was not found.", secret_name)
+        return None
 
 # Use configurable secret names for your own Key Vault.
 AZURE_OPENAI_KEY_SECRET_NAME = os.getenv(
@@ -87,14 +99,6 @@ if not _cfg:
             _db_pass_raw = get_secret(POSTGRES_PASSWORD_SECRET_NAME)
             _api_key_secret_kv = get_secret(APP_API_KEY_SECRET_NAME)
             _session_enc_key_kv = get_secret(SESSION_ENCRYPTION_SECRET_NAME)
-
-            _azure_openai_key = get_secret(os.getenv("AZURE_OPENAI_KEY_SECRET_NAME", "AZURE-OPENAI-API-KEY"))
-            _db_pass_raw = get_secret(os.getenv("POSTGRES_PASSWORD_SECRET_NAME", "POSTGRES-DATABASE-PASSWORD"))
-            
-            # --- NEW ADDITIONS START ---
-            _api_key_secret_kv = get_secret(os.getenv("APP_API_KEY_SECRET_NAME", "APP-API-KEY"))
-            _session_enc_key_kv = get_secret(os.getenv("SESSION_ENCRYPTION_SECRET_NAME", "SESSION-ENCRYPTION-KEY"))
-            # --- NEW ADDITIONS END ---
 
             _db_host = os.environ.get("PGHOST")
             _db_user = os.environ.get("PGUSER")
@@ -152,11 +156,13 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(SQLITE_DIR, exist_ok=True)
 
 # Azure Config
-AZURE_DEPLOYMENT = os.environ["AZURE_OPENAI_DEPLOYMENT"]
-AZURE_MINI_DEPLOYMENT=os.environ["AZURE_OPENAI_MINI_DEPLOYMENT"]
-AZURE_EMBEDDING_DEPLOYMENT = os.environ["AZURE_OPENAI_EMBEDDING_DEPLOYMENT"]
-AZURE_API_VERSION = os.environ["AZURE_OPENAI_API_VERSION"]
-AZURE_ENDPOINT = os.environ["AZURE_OPENAI_ENDPOINT"]
+# Read configuration without failing module import. Runtime components validate
+# the settings they require when a model client is actually constructed.
+AZURE_DEPLOYMENT = os.getenv("AZURE_OPENAI_DEPLOYMENT")
+AZURE_MINI_DEPLOYMENT = os.getenv("AZURE_OPENAI_MINI_DEPLOYMENT")
+AZURE_EMBEDDING_DEPLOYMENT = os.getenv("AZURE_OPENAI_EMBEDDING_DEPLOYMENT")
+AZURE_API_VERSION = os.getenv("AZURE_OPENAI_API_VERSION")
+AZURE_ENDPOINT = os.getenv("AZURE_OPENAI_ENDPOINT")
 
 # DB Config
 DB_SCHEMA = os.environ.get("PG_SCHEMA")
