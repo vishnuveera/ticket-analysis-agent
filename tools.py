@@ -9,6 +9,7 @@ from sqlalchemy import create_engine, text
 from langchain_core.tools import StructuredTool
 from models import AgentState, SheetSchema
 from config import logger, SQLITE_DIR
+from security_utils import validate_read_only_sql
 
 from worker import TicketAnalysisAgent
 
@@ -43,23 +44,24 @@ def get_worker()->TicketAnalysisAgent:
 
 def create_sql_tool(engine: Any, target_state: Dict[str, Any]):
     """
-    Factory function that creates a SQL tool with the engine AND state bound to it.
-    It universally handles SELECT, UPDATE, DELETE, DROP, CREATE, etc.
-    by checking the 'returns_rows' property of the result.
+    Factory for a read-only analytics SQL tool bound to one session engine.
     """
     def execute_sql_func(query: str):
-        logger.info(f"[SQL AGENT] 🛠️ Executing SQL: {query}")
-        
-        # 1. Strip cleanup
-        query = query.strip().rstrip(';')
+        try:
+            query = validate_read_only_sql(query)
+        except ValueError as exc:
+            return f"SQL safety block: {exc}"
+
+        logger.info("[SQL AGENT] Executing a validated read-only SQL query.")
 
         try:
-            with engine.begin() as conn:
+            with engine.connect() as conn:
                 result = conn.exec_driver_sql(query)
-                
                 if result.returns_rows:
-
-                    df = pd.DataFrame(result.fetchall(), columns=result.keys())
+                    rows = result.fetchmany(5001)
+                    truncated = len(rows) > 5000
+                    rows = rows[:5000]
+                    df = pd.DataFrame(rows, columns=result.keys())
                     
                     row_count, col_count = df.shape
 
@@ -68,7 +70,9 @@ def create_sql_tool(engine: Any, target_state: Dict[str, Any]):
                     else:
                         target_state['modified_df'] = df
                     
-                    logger.info(f"[SQL AGENT] ✅ Query Passed. Rows returned: {row_count}")
+                    logger.info("[SQL AGENT] Read-only query returned %s rows.", row_count)
+                    if truncated:
+                        logger.warning("[SQL AGENT] Result was truncated at 5,000 rows.")
 
                     display_df = df.head(50).copy()
                     display_df.index = np.arange(1, len(display_df) + 1)
@@ -87,9 +91,7 @@ def create_sql_tool(engine: Any, target_state: Dict[str, Any]):
                     )
 
                 else:
-                    
-                    rows_affected = result.rowcount
-                    return f"Command executed successfully. Rows affected: {rows_affected}."
+                    return "SQL safety block: only read-only SELECT statements are supported."
 
         except Exception as e:
             if "You can only execute one statement at a time" in str(e):
