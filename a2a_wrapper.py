@@ -24,7 +24,13 @@ from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
 from agent import build_graph
 from session import rehydrate_sqlite_from_state
 from models import AgentState
-from config import UPLOAD_DIR
+from config import UPLOAD_DIR, get_auth_secret
+from security_utils import (
+    MAX_UPLOAD_BYTES,
+    build_upload_target,
+    decode_base64_upload,
+    is_valid_api_key,
+)
 import background
 
 logger = logging.getLogger("TicketA2AWrapper")
@@ -139,6 +145,14 @@ class TicketA2AExecutor(AgentExecutor):
         start_time = time.time()
         message: Message = context.message
 
+        # A2A is a separate transport from FastAPI dependencies; protect it explicitly.
+        auth_token = _get_metadata(message, "api_key")
+        if not is_valid_api_key(auth_token, get_auth_secret()):
+            await self._enqueue_error(
+                event_queue, "Missing or invalid A2A API key.", 401, "AUTH_401"
+            )
+            return
+
         # Extract routing context from message metadata
         session_id = _get_metadata(message, "session_id")
         user_email_hash = _get_metadata(message, "user_hash")
@@ -248,7 +262,11 @@ class TicketA2AExecutor(AgentExecutor):
                     break
 
             if data_part:
-                file_data = base64.b64decode(data_part.data["file_data"])
+                try:
+                    file_data = decode_base64_upload(data_part.data["file_data"])
+                except ValueError as exc:
+                    await self._enqueue_error(event_queue, str(exc), 400, "INVALID_FILE")
+                    return
                 filename = _get_metadata(message, "filename", "uploaded_file.xlsx")
             else:
                 await self._enqueue_error(
@@ -259,7 +277,11 @@ class TicketA2AExecutor(AgentExecutor):
             # Extract from FilePart (proper A2A way)
             file_obj = file_part.file
             if isinstance(file_obj, FileWithBytes):
-                file_data = base64.b64decode(file_obj.bytes)
+                try:
+                    file_data = decode_base64_upload(file_obj.bytes)
+                except ValueError as exc:
+                    await self._enqueue_error(event_queue, str(exc), 400, "INVALID_FILE")
+                    return
                 filename = file_obj.name or _get_metadata(message, "filename", "uploaded_file.xlsx")
             else:
                 # FileWithUri — not supported (would need to download from URI)
@@ -269,12 +291,17 @@ class TicketA2AExecutor(AgentExecutor):
                 )
                 return
 
-        # Save file to disk
-        fpath = os.path.join(UPLOAD_DIR, f"{session_id}_{filename}")
-        with open(fpath, "wb") as f:
-            f.write(file_data)
-
-        clean_title = filename.rsplit('.', 1)[0].replace('_', ' ').replace('-', ' ').title()
+        # Save with a sanitized, unique name confined to the configured upload directory.
+        try:
+            fpath, clean_title = build_upload_target(UPLOAD_DIR, session_id, filename)
+        except ValueError as exc:
+            await self._enqueue_error(event_queue, str(exc), 400, "INVALID_FILE")
+            return
+        if len(file_data) > MAX_UPLOAD_BYTES:
+            await self._enqueue_error(event_queue, "Upload exceeds the 25 MB limit.", 413, "FILE_TOO_LARGE")
+            return
+        with open(fpath, "wb") as output:
+            output.write(file_data)
 
         # Deduplicate session title (e.g., "Course" → "Course 1" if "Course" exists)
         existing_sessions = self._session_manager.list_sessions(user_email_hash)
