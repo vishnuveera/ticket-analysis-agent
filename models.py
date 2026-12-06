@@ -15,7 +15,7 @@ class ApiResponse(BaseModel):
     session_id: str
     status: str
     content: ContentPayload
-    execution_logs: List[str] = []
+    execution_logs: List[str] = Field(default_factory=list)
     session_title: Optional[str] = None
 
 class TitleUpdateRequest(BaseModel):
